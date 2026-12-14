@@ -3,6 +3,7 @@
 (function () {
   // 题库里允许的六种题型
   const VALID_TYPES = ['single', 'multiple', 'judge', 'blank', 'term', 'essay'];
+  const TYPE_LABELS = { single: '单选', multiple: '多选', judge: '判断', blank: '填空', term: '名词解释', essay: '简答' };
   // CSV 备选格式的固定表头
   const CSV_HEADER = ['id', 'type', 'chapter', 'stem', 'options', 'answer', 'explanation', 'tags'];
   const DB_NAME = 'medcards';
@@ -10,10 +11,17 @@
   const STORE_BANKS = 'banks';
   const PROGRESS_KEY = 'medcards_progress_v1';
   const DEFAULT_NEW_LIMIT = 20;
+  const INTERVALS = [1, 2, 4, 7, 12, 20];
+  const MINUTE_MS = 60 * 1000;
+  const DAY_MS = 24 * 60 * 60 * 1000;
 
   let banks = [];
   let db = null;
   let toastTimer = null;
+  let study = null;
+  let resultState = null;
+  let suppressStudyClick = 0;
+  let dragStart = null;
 
   // ---------- 小工具 ----------
 
@@ -116,6 +124,7 @@
         '<div class="progress-fill" style="width:' + stats.percent + '%"></div>' +
       '</div>' +
       '<div class="subject-foot"><span>进度 ' + stats.percent + '%</span><span>' + stats.reviewed + ' / ' + stats.total + ' 已学</span></div>' +
+      '<div class="subject-actions"><button type="button" class="btn btn-primary subject-start" data-bank-id="' + escapeHtml(bank.id) + '">开始复习</button></div>' +
     '</article>';
   }
 
@@ -139,13 +148,14 @@
 
   // ---------- 页面切换 ----------
 
-  // 切换首页 / 导入 / 设置三个页面
+  // 切换首页 / 学习 / 结果 / 导入 / 设置几个页面
   function showView(name) {
-    ['home', 'import', 'settings'].forEach(function (view) {
+    ['home', 'study', 'result', 'import', 'settings'].forEach(function (view) {
       const el = $('view-' + view);
       if (el) el.classList.toggle('hidden', view !== name);
     });
     if (name === 'import') clearImportError();
+    if (name === 'home') renderHome();
     window.scrollTo(0, 0);
   }
 
@@ -481,6 +491,330 @@
     });
   }
 
+  // ---------- 复习（阶段 2） ----------
+
+  // 按间隔表算第 step 档的天数（step 从 1 到 6）
+  function intervalDays(step) {
+    const normalized = Math.max(1, Math.min(6, step));
+    return INTERVALS[normalized - 1];
+  }
+
+  // 从题库里挑出这次要复习的卡：到期的 + 最多 20 张新卡；先到期、step 小的在前
+  function buildReviewQueue(bank, progress, now) {
+    const dueItems = [];
+    const newItems = [];
+    for (let i = 0; i < bank.cards.length; i += 1) {
+      const card = bank.cards[i];
+      const item = progress[card.id];
+      if (!item) {
+        newItems.push({ card: card, due: 0, step: 0, order: i });
+      } else if (typeof item.due === 'number' && item.due <= now) {
+        dueItems.push({
+          card: card,
+          due: item.due,
+          step: typeof item.step === 'number' ? item.step : 0,
+          order: i
+        });
+      }
+    }
+    dueItems.sort(function (a, b) {
+      return a.due - b.due || a.step - b.step || a.order - b.order;
+    });
+    const newSelected = newItems.slice(0, DEFAULT_NEW_LIMIT).sort(function (a, b) {
+      return a.step - b.step || a.order - b.order;
+    });
+    return dueItems.concat(newSelected).sort(function (a, b) {
+      return a.due - b.due || a.step - b.step || a.order - b.order;
+    }).map(function (item) { return item.card.id; });
+  }
+
+  // 在当前题库里按 id 找一张卡
+  function findCard(bank, cardId) {
+    for (let i = 0; i < bank.cards.length; i += 1) {
+      if (bank.cards[i].id === cardId) return bank.cards[i];
+    }
+    return null;
+  }
+
+  // 开始一轮复习：按今天的队列开始
+  function startReview(bank) {
+    const queue = buildReviewQueue(bank, readProgress(), Date.now());
+    if (queue.length === 0) {
+      showToast('今天没有需要复习的卡片了，休息一下吧。');
+      return;
+    }
+    startSession(bank, queue);
+  }
+
+  // 用指定的一串卡片开始一场复习（正常开始 / 再练错题共用）
+  function startSession(bank, cardIds) {
+    study = {
+      bank: bank,
+      queue: cardIds.slice(),
+      done: 0,
+      startAt: Date.now(),
+      revealed: false,
+      stats: { forgot: 0, fuzzy: 0, good: 0, easy: 0 },
+      wrongIds: []
+    };
+    suppressStudyClick = Date.now() + 300;
+    $('toast').classList.remove('show');
+    showView('study');
+    renderStudy();
+  }
+
+  // 把当前这张卡画到学习页上
+  function renderStudy() {
+    if (!study) return;
+    if (study.queue.length === 0) {
+      finishStudy();
+      return;
+    }
+    const card = findCard(study.bank, study.queue[0]);
+    if (!card) {
+      study.queue.shift();
+      renderStudy();
+      return;
+    }
+    const total = study.done + study.queue.length;
+    $('studyCounter').textContent = '第 ' + (study.done + 1) + ' / 共 ' + total + ' 张';
+    const percent = total ? Math.round((study.done / total) * 100) : 0;
+    $('studyProgressFill').style.width = percent + '%';
+    $('studyProgressTrack').setAttribute('aria-valuenow', String(percent));
+    const typeLabel = TYPE_LABELS[card.type] || '题目';
+    $('studyChapter').textContent = (card.chapter || '未分类') + ' · ' + typeLabel;
+    $('studyStem').textContent = card.stem;
+
+    const optionsEl = $('studyOptions');
+    if (card.options && card.options.length) {
+      let optionsHtml = '';
+      for (let i = 0; i < card.options.length; i += 1) {
+        optionsHtml += '<div class="study-option"><span class="option-key">' +
+          String.fromCharCode(65 + i) + '</span><span>' + escapeHtml(card.options[i]) + '</span></div>';
+      }
+      optionsEl.innerHTML = optionsHtml;
+      optionsEl.classList.remove('hidden');
+    } else {
+      optionsEl.innerHTML = '';
+      optionsEl.classList.add('hidden');
+    }
+
+    $('studyAnswer').classList.add('hidden');
+    $('studyAnswerText').innerHTML = '';
+    $('studyExplanation').textContent = '';
+    $('studyGrades').classList.add('hidden');
+    $('studyRevealWrap').classList.remove('hidden');
+    $('studyHint').textContent = '点卡片或按空格翻面看答案';
+    $('studyCard').style.transform = '';
+    study.revealed = false;
+    window.scrollTo(0, 0);
+  }
+
+  // 把一张卡的答案排成容易读的 HTML
+  function formatAnswerHtml(card) {
+    const raw = (card.answer || '').trim();
+    if (!raw) return '<p class="answer-empty">原文没有给出答案</p>';
+    if (card.type === 'single' || card.type === 'multiple') {
+      let html = '';
+      for (let i = 0; i < raw.length; i += 1) {
+        const letter = raw.charAt(i);
+        const index = letter.charCodeAt(0) - 65;
+        const text = card.options && card.options[index] ? card.options[index] : '';
+        html += '<div class="answer-choice"><span class="option-key">' + escapeHtml(letter) +
+          '</span><span>' + escapeHtml(text) + '</span></div>';
+      }
+      return html;
+    }
+    if (card.type === 'blank' && raw.indexOf('|') !== -1) {
+      const parts = raw.split('|');
+      let html = '<div class="answer-parts">';
+      for (let i = 0; i < parts.length; i += 1) {
+        html += '<div class="answer-part"><span class="answer-index">' + (i + 1) +
+          '</span><span class="answer-value">' + escapeHtml(parts[i]) + '</span></div>';
+      }
+      return html + '</div>';
+    }
+    return '<div class="answer-value">' + escapeHtml(raw) + '</div>';
+  }
+
+  // 翻面：显示答案和解析，换成四个评分按钮
+  function revealAnswer() {
+    if (!study || study.revealed) return;
+    const card = findCard(study.bank, study.queue[0]);
+    if (!card) return;
+    study.revealed = true;
+    $('studyAnswerText').innerHTML = formatAnswerHtml(card);
+    $('studyExplanation').textContent = card.explanation && card.explanation.trim() ? card.explanation : '暂无解析';
+    $('studyAnswer').classList.remove('hidden');
+    $('studyRevealWrap').classList.add('hidden');
+    $('studyGrades').classList.remove('hidden');
+    $('studyHint').textContent = '左滑 = 忘记 · 右滑 = 记住（也可以点下面的四个按钮）';
+  }
+
+  // 把学习进度写进 localStorage（key = medcards_progress_v1）
+  function saveProgress(progress) {
+    try {
+      localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
+    } catch (error) {
+      showToast('进度保存失败：浏览器本地存储可能已满');
+    }
+  }
+
+  // 按四档评分更新进度，然后把下一张推到眼前
+  function gradeCurrent(grade) {
+    if (!study || !study.revealed) return;
+    if (grade !== 'forgot' && grade !== 'fuzzy' && grade !== 'good' && grade !== 'easy') return;
+    const cardId = study.queue[0];
+    const card = findCard(study.bank, cardId);
+    if (!card) return;
+    const now = Date.now();
+    const progress = readProgress();
+    const old = progress[cardId] || {};
+    let step = typeof old.step === 'number' ? old.step : 0;
+    let lapses = typeof old.lapses === 'number' ? old.lapses : 0;
+    let due;
+    if (grade === 'forgot') {
+      step = 0;
+      lapses += 1;
+      due = now + 10 * MINUTE_MS;
+    } else if (grade === 'fuzzy') {
+      due = now + DAY_MS;
+    } else if (grade === 'good') {
+      step = Math.min(step + 1, 6);
+      due = now + intervalDays(step) * DAY_MS;
+    } else {
+      step = Math.min(step + 2, 6);
+      due = now + intervalDays(step) * DAY_MS;
+    }
+    progress[cardId] = { step: step, due: due, lapses: lapses, last: now };
+    saveProgress(progress);
+    study.done += 1;
+    study.stats[grade] += 1;
+    if (grade === 'forgot' && study.wrongIds.indexOf(cardId) === -1) study.wrongIds.push(cardId);
+    study.queue.shift();
+    if (grade === 'forgot') study.queue.push(cardId);
+    study.revealed = false;
+    if (study.queue.length === 0) {
+      finishStudy();
+    } else {
+      renderStudy();
+    }
+  }
+
+  // 把毫秒变成本次用时的中文写法
+  function formatDuration(ms) {
+    const totalSeconds = Math.max(0, Math.round(ms / 1000));
+    if (totalSeconds < 60) return totalSeconds + ' 秒';
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    if (minutes < 60) return minutes + ' 分 ' + seconds + ' 秒';
+    return Math.floor(minutes / 60) + ' 小时 ' + (minutes % 60) + ' 分';
+  }
+
+  // 学习队列走完：算用时、正确率，列出答错的题
+  function finishStudy() {
+    if (!study) return;
+    const finished = study;
+    study = null;
+    const total = finished.done;
+    const right = finished.stats.good + finished.stats.easy;
+    const accuracy = total ? Math.round((right / total) * 100) : 0;
+    $('resultTime').textContent = formatDuration(Date.now() - finished.startAt);
+    $('resultAccuracy').textContent = accuracy + '%';
+    $('resultTotal').textContent = total + ' 次';
+    let listHtml = '';
+    let wrongCount = 0;
+    for (let i = 0; i < finished.wrongIds.length; i += 1) {
+      const card = findCard(finished.bank, finished.wrongIds[i]);
+      if (!card) continue;
+      listHtml += '<li>' + escapeHtml(card.stem) + '</li>';
+      wrongCount += 1;
+    }
+    $('resultWrongList').innerHTML = listHtml;
+    $('resultNoWrong').classList.toggle('hidden', wrongCount > 0);
+    $('resultRetryWrong').classList.toggle('hidden', wrongCount === 0);
+    resultState = { bank: finished.bank, wrongIds: finished.wrongIds.slice() };
+    showView('result');
+  }
+
+  // “再练这些”：只把刚才答错的题重新开一轮
+  function retryWrongCards() {
+    if (!resultState || resultState.wrongIds.length === 0) return;
+    startSession(resultState.bank, resultState.wrongIds.slice());
+  }
+
+  // 手指或鼠标按下卡片，记住起点
+  function onStudyPointerDown(event) {
+    if (!study) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    dragStart = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+    try { $('studyCard').setPointerCapture(event.pointerId); } catch (error) { /* 不支持就算了 */ }
+  }
+
+  // 拖动卡片时横向跟一点，看得见滑动反馈
+  function onStudyPointerMove(event) {
+    if (!dragStart || dragStart.id !== event.pointerId) return;
+    const dx = event.clientX - dragStart.x;
+    const dy = event.clientY - dragStart.y;
+    if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+      dragStart.moved = true;
+      const shift = Math.max(-90, Math.min(90, dx));
+      $('studyCard').style.transform = 'translateX(' + shift + 'px)';
+    }
+  }
+
+  // 松开手指/鼠标：够远的横向滑动算一次动作
+  function onStudyPointerUp(event) {
+    if (!dragStart || dragStart.id !== event.pointerId) return;
+    const dx = event.clientX - dragStart.x;
+    const dy = event.clientY - dragStart.y;
+    const moved = dragStart.moved;
+    dragStart = null;
+    $('studyCard').style.transform = '';
+    if (!study) return;
+    if (moved && Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy)) {
+      suppressStudyClick = Date.now() + 400;
+      if (!study.revealed) {
+        revealAnswer();
+      } else if (dx < 0) {
+        gradeCurrent('forgot');
+      } else {
+        gradeCurrent('good');
+      }
+    }
+  }
+
+  // 拖动被取消时把卡片放回原位
+  function onStudyPointerCancel(event) {
+    if (dragStart && dragStart.id === event.pointerId) dragStart = null;
+    $('studyCard').style.transform = '';
+  }
+
+  // 点卡片（没有滑动时）= 翻面看答案
+  function onStudyCardClick() {
+    if (!study) return;
+    if (Date.now() < suppressStudyClick) return;
+    if (!study.revealed) revealAnswer();
+  }
+
+  // 键盘操作：空格翻面；翻面后 ← 忘记、→ 记住
+  function onKeyDown(event) {
+    if (!study) return;
+    if ($('view-study').classList.contains('hidden')) return;
+    if (event.key === ' ' || event.key === 'Spacebar' || event.code === 'Space') {
+      event.preventDefault();
+      if (!study.revealed) revealAnswer();
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      if (!study.revealed) revealAnswer();
+      else gradeCurrent('forgot');
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      if (!study.revealed) revealAnswer();
+      else gradeCurrent('good');
+    }
+  }
+
   // ---------- 事件绑定与启动 ----------
 
   // 绑定页面上的按钮和输入框
@@ -506,6 +840,49 @@
       this.value = '';
     });
     $('pasteImport').addEventListener('click', handlePasteImport);
+
+    $('subjectList').addEventListener('click', function (event) {
+      let node = event.target;
+      while (node && node !== $('subjectList')) {
+        if (node.classList && node.classList.contains('subject-start')) break;
+        node = node.parentNode;
+      }
+      if (!node || node === $('subjectList')) return;
+      const bankId = node.getAttribute('data-bank-id');
+      let bank = null;
+      for (let i = 0; i < banks.length; i += 1) {
+        if (banks[i].id === bankId) {
+          bank = banks[i];
+          break;
+        }
+      }
+      if (bank) startReview(bank);
+    });
+
+    $('studyBack').addEventListener('click', function () {
+      study = null;
+      showView('home');
+    });
+    $('studyReveal').addEventListener('click', revealAnswer);
+    $('studyCard').addEventListener('click', onStudyCardClick);
+    $('studyCard').addEventListener('pointerdown', onStudyPointerDown);
+    $('studyCard').addEventListener('pointermove', onStudyPointerMove);
+    $('studyCard').addEventListener('pointerup', onStudyPointerUp);
+    $('studyCard').addEventListener('pointercancel', onStudyPointerCancel);
+
+    const gradeButtons = document.querySelectorAll('#studyGrades [data-grade]');
+    for (let i = 0; i < gradeButtons.length; i += 1) {
+      gradeButtons[i].addEventListener('click', function () {
+        gradeCurrent(this.getAttribute('data-grade'));
+      });
+    }
+
+    $('resultRetryWrong').addEventListener('click', retryWrongCards);
+    $('resultHome').addEventListener('click', function () {
+      resultState = null;
+      showView('home');
+    });
+    document.addEventListener('keydown', onKeyDown);
   }
 
   // 启动应用：打开本地库，拿出题库，画首页

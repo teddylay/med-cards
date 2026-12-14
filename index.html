@@ -46,6 +46,64 @@
     </nav>
   </section>
 
+  <!-- 学习页 -->
+  <section id="view-study" class="view hidden" aria-label="复习">
+    <header class="study-header">
+      <button type="button" id="studyBack" class="back-btn">← 退出</button>
+      <p id="studyCounter" class="study-counter">第 1 / 共 1 张</p>
+    </header>
+    <div class="progress-track" id="studyProgressTrack" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div class="progress-fill" id="studyProgressFill"></div>
+    </div>
+    <p id="studyChapter" class="study-chapter"></p>
+
+    <div id="studyCard" class="study-card" role="button" tabindex="0" aria-label="点击显示答案">
+      <div id="studyStem" class="study-stem"></div>
+      <div id="studyOptions" class="study-options hidden"></div>
+      <div id="studyAnswer" class="study-answer hidden">
+        <p class="answer-label">答案</p>
+        <div id="studyAnswerText" class="answer-text"></div>
+        <p class="answer-label">解析</p>
+        <div id="studyExplanation" class="answer-explanation"></div>
+      </div>
+    </div>
+
+    <p id="studyHint" class="study-hint">点卡片或按空格翻面看答案</p>
+
+    <div id="studyRevealWrap" class="study-reveal-wrap">
+      <button type="button" id="studyReveal" class="btn btn-primary btn-block">显示答案</button>
+    </div>
+
+    <div id="studyGrades" class="study-grades hidden">
+      <button type="button" class="btn grade-btn grade-forgot" data-grade="forgot">忘记</button>
+      <button type="button" class="btn grade-btn grade-fuzzy" data-grade="fuzzy">模糊</button>
+      <button type="button" class="btn grade-btn grade-good" data-grade="good">记住</button>
+      <button type="button" class="btn grade-btn grade-easy" data-grade="easy">简单</button>
+    </div>
+  </section>
+
+  <!-- 结果页 -->
+  <section id="view-result" class="view hidden" aria-labelledby="resultTitle">
+    <header class="app-header">
+      <h1 id="resultTitle">本次复习完成</h1>
+    </header>
+    <div class="result-stats">
+      <div class="result-stat"><span class="result-label">本次用时</span><strong id="resultTime">0 秒</strong></div>
+      <div class="result-stat"><span class="result-label">正确率</span><strong id="resultAccuracy">0%</strong></div>
+      <div class="result-stat"><span class="result-label">本次作答</span><strong id="resultTotal">0 次</strong></div>
+    </div>
+    <p class="muted result-note">正确率 =「记住」和「简单」的次数 ÷ 本次总作答次数</p>
+    <div class="panel">
+      <h2>答错的题</h2>
+      <ul id="resultWrongList" class="wrong-list"></ul>
+      <p id="resultNoWrong" class="muted hidden">这次全部答对了，真棒！</p>
+    </div>
+    <div class="result-actions">
+      <button type="button" id="resultRetryWrong" class="btn btn-primary btn-block">再练这些</button>
+      <button type="button" id="resultHome" class="btn btn-secondary btn-block">返回首页</button>
+    </div>
+  </section>
+
   <!-- 导入题库 -->
   <section id="view-import" class="view hidden" aria-labelledby="importTitle">
     <header class="page-header">
