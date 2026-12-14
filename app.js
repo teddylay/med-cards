@@ -12,6 +12,7 @@
   const PROGRESS_KEY = 'medcards_progress_v1';
   const SETTINGS_KEY = 'medcards_settings_v1';
   const DAILY_KEY = 'medcards_daily_v1';
+  const GUIDE_KEY = 'medcards_guide_seen_v1';
   const SHARED_MANIFEST_FILE = 'shared/manifest.json';
   const DEFAULT_NEW_LIMIT = 20;
   const DEFAULT_REVIEW_LIMIT = 100;
@@ -69,9 +70,9 @@
     return {};
   }
 
-  // 读取设置（没设置过就用默认值：每日新卡 20、每日复习 100、跟随系统）
+  // 读取设置（没设置过就用默认值：新卡上限自动、每日复习 100、跟随系统）
   function readSettings() {
-    const settings = { dailyNewLimit: DEFAULT_NEW_LIMIT, dailyReviewLimit: DEFAULT_REVIEW_LIMIT, theme: 'system' };
+    const settings = { dailyNewLimit: DEFAULT_NEW_LIMIT, newLimitMode: 'auto', dailyReviewLimit: DEFAULT_REVIEW_LIMIT, theme: 'system' };
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
       if (!raw) return settings;
@@ -83,6 +84,7 @@
         if (typeof saved.dailyReviewLimit === 'number' && isFinite(saved.dailyReviewLimit) && saved.dailyReviewLimit >= 0) {
           settings.dailyReviewLimit = Math.min(999, Math.floor(saved.dailyReviewLimit));
         }
+        if (saved.newLimitMode === 'auto' || saved.newLimitMode === 'manual') settings.newLimitMode = saved.newLimitMode;
         if (saved.theme === 'light' || saved.theme === 'dark' || saved.theme === 'system') settings.theme = saved.theme;
       }
     } catch (error) {
@@ -158,8 +160,9 @@
     const total = bank.cards.length;
     const settings = readSettings();
     const daily = readDaily();
-    const newRemaining = Math.max(0, settings.dailyNewLimit - daily.newIds.length);
-    const reviewRemaining = Math.max(0, settings.dailyReviewLimit - daily.reviewIds.length);
+    const newLimit = getDailyNewLimitForBank(bank, progress);
+    const newRemaining = Math.max(0, newLimit - countTodayStudied(bank, daily.newIds));
+    const reviewRemaining = Math.max(0, settings.dailyReviewLimit - countTodayStudied(bank, daily.reviewIds));
     const todayCount = Math.min(due, reviewRemaining) + Math.min(fresh, newRemaining);
     const percent = total ? Math.round((reviewed / total) * 100) : 0;
     return { total: total, reviewed: reviewed, todayCount: todayCount, percent: percent };
@@ -177,6 +180,41 @@
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     return Math.round((target.getTime() - today.getTime()) / 86400000);
+  }
+
+  // 数一数这个题库里还有多少张没看过（没有进度记录）
+  function countUnseenCards(bank, progress) {
+    let unseen = 0;
+    for (let i = 0; i < bank.cards.length; i += 1) {
+      if (!progress[bank.cards[i].id]) unseen += 1;
+    }
+    return unseen;
+  }
+
+  // 算这个题库今天的新卡上限；自动模式 = 没看过的张数 ÷ 距考试剩余天数（向上取整）
+  function getDailyNewLimitForBank(bank, progress) {
+    const settings = readSettings();
+    if (settings.newLimitMode === 'manual') return settings.dailyNewLimit;
+    const unseen = countUnseenCards(bank, progress);
+    if (unseen === 0) return 0;
+    const days = getDaysUntil(bank.examDate);
+    if (days === null || days < 0) return DEFAULT_NEW_LIMIT;
+    return Math.min(999, Math.max(1, Math.ceil(unseen / Math.max(1, days))));
+  }
+
+  // 今天在这个题库里已经学了多少张新卡 / 复习了多少张
+  function countTodayStudied(bank, ids) {
+    if (!ids || !ids.length) return 0;
+    let count = 0;
+    for (let i = 0; i < ids.length; i += 1) {
+      for (let j = 0; j < bank.cards.length; j += 1) {
+        if (bank.cards[j].id === ids[i]) {
+          count += 1;
+          break;
+        }
+      }
+    }
+    return count;
   }
 
   // 生成“距考试 N 天”的 HTML
@@ -393,6 +431,7 @@
     if (changed) {
       banks.sort(function (a, b) { return (a.importedAt || 0) - (b.importedAt || 0); });
       renderHome();
+      if (!$('view-settings').classList.contains('hidden')) fillSettingsForm();
     }
   }
 
@@ -692,8 +731,8 @@
   function buildReviewQueue(bank, progress, now) {
     const settings = readSettings();
     const daily = readDaily();
-    const newRemaining = Math.max(0, settings.dailyNewLimit - daily.newIds.length);
-    const reviewRemaining = Math.max(0, settings.dailyReviewLimit - daily.reviewIds.length);
+    const newRemaining = Math.max(0, getDailyNewLimitForBank(bank, progress) - countTodayStudied(bank, daily.newIds));
+    const reviewRemaining = Math.max(0, settings.dailyReviewLimit - countTodayStudied(bank, daily.reviewIds));
     const dueItems = [];
     const newItems = [];
     for (let i = 0; i < bank.cards.length; i += 1) {
@@ -1093,6 +1132,10 @@
   // 把设置填进设置页的表单
   function fillSettingsForm() {
     const settings = readSettings();
+    const isAuto = settings.newLimitMode !== 'manual';
+    $('newLimitAuto').checked = isAuto;
+    $('manualLimitWrap').classList.toggle('hidden', isAuto);
+    $('newLimitAutoHint').textContent = isAuto ? buildAutoLimitHint() : '';
     $('dailyNewLimit').value = String(settings.dailyNewLimit);
     $('dailyReviewLimit').value = String(settings.dailyReviewLimit);
     $('themeSelect').value = settings.theme;
@@ -1100,27 +1143,62 @@
     $('limitsHint').textContent = '今天已学新卡 ' + daily.newIds.length + ' 张，已复习 ' + daily.reviewIds.length + ' 张。';
   }
 
+  // 生成“自动新卡上限”的说明文字：每个题库还没看的张数 ÷ 距考试天数
+  function buildAutoLimitHint() {
+    if (!banks.length) return '还没有题库。设好考试日期后，这里会显示自动算出来的张数。';
+    const progress = readProgress();
+    const lines = [];
+    for (let i = 0; i < banks.length; i += 1) {
+      const bank = banks[i];
+      const unseen = countUnseenCards(bank, progress);
+      const days = getDaysUntil(bank.examDate);
+      let line = bank.title + '：还没看过 ' + unseen + ' 张';
+      if (unseen === 0) {
+        line += '，已经全部学过 → 每天 0 张';
+      } else if (days === null) {
+        line += '，还没设考试日期 → 先按每天 ' + DEFAULT_NEW_LIMIT + ' 张';
+      } else if (days < 0) {
+        line += '，考试日期已经过了 → 先按每天 ' + DEFAULT_NEW_LIMIT + ' 张';
+      } else if (days === 0) {
+        line += '，今天考试 → 每天 ' + getDailyNewLimitForBank(bank, progress) + ' 张';
+      } else {
+        line += ' ÷ 距考试 ' + days + ' 天 = 每天 ' + getDailyNewLimitForBank(bank, progress) + ' 张（向上取整）';
+      }
+      lines.push(line);
+    }
+    return lines.join('\n');
+  }
+
+  // 勾选 / 取消“自动计算”时，切换手动输入框并更新说明
+  function onNewLimitAutoChange() {
+    const isAuto = $('newLimitAuto').checked;
+    $('manualLimitWrap').classList.toggle('hidden', isAuto);
+    $('newLimitAutoHint').textContent = isAuto ? buildAutoLimitHint() : '';
+  }
+
   // 保存每日新卡上限 / 每日复习上限
   function saveLimits() {
-    const newText = $('dailyNewLimit').value.trim();
+    const auto = $('newLimitAuto').checked;
     const reviewText = $('dailyReviewLimit').value.trim();
-    if (!/^\d+$/.test(newText) || !/^\d+$/.test(reviewText)) {
-      showToast('每日上限要填 0 到 999 之间的整数');
-      return;
-    }
-    const newLimit = Number(newText);
-    const reviewLimit = Number(reviewText);
-    if (newLimit > 999 || reviewLimit > 999) {
-      showToast('每日上限不能超过 999');
+    if (!/^\d+$/.test(reviewText) || Number(reviewText) > 999) {
+      showToast('每日复习上限要填 0 到 999 之间的整数');
       return;
     }
     const settings = readSettings();
-    settings.dailyNewLimit = newLimit;
-    settings.dailyReviewLimit = reviewLimit;
+    if (!auto) {
+      const newText = $('dailyNewLimit').value.trim();
+      if (!/^\d+$/.test(newText) || Number(newText) > 999) {
+        showToast('每日新卡上限要填 0 到 999 之间的整数');
+        return;
+      }
+      settings.dailyNewLimit = Number(newText);
+    }
+    settings.newLimitMode = auto ? 'auto' : 'manual';
+    settings.dailyReviewLimit = Number(reviewText);
     saveSettings(settings);
     fillSettingsForm();
     renderHome();
-    showToast('已保存每日上限');
+    showToast(auto ? '已保存：每日新卡上限自动计算' : '已保存每日上限');
   }
 
   // 切换深色模式：存进设置并立刻应用
@@ -1249,6 +1327,37 @@
     showToast('学习进度已清空');
   }
 
+  // ---------- 基础引导 ----------
+
+  // 打开“基础引导”对话框
+  function openGuide() {
+    const dialog = $('guideDialog');
+    if (!dialog.open) dialog.showModal();
+  }
+
+  // 第一次打开网页时自动显示一次基础引导
+  function maybeShowGuide() {
+    let seen = false;
+    try {
+      seen = localStorage.getItem(GUIDE_KEY) === '1';
+    } catch (error) {
+      seen = false;
+    }
+    if (seen) return;
+    try {
+      localStorage.setItem(GUIDE_KEY, '1');
+    } catch (error) {
+      // 存不下就下次再显示
+    }
+    openGuide();
+  }
+
+  // 关闭“基础引导”对话框
+  function closeGuide() {
+    const dialog = $('guideDialog');
+    if (dialog.open) dialog.close();
+  }
+
   // ---------- 事件绑定与启动 ----------
 
   // 绑定页面上的按钮和输入框
@@ -1342,6 +1451,7 @@
     });
 
     $('saveLimits').addEventListener('click', saveLimits);
+    $('newLimitAuto').addEventListener('change', onNewLimitAutoChange);
     $('themeSelect').addEventListener('change', onThemeChange);
     $('exportProgress').addEventListener('click', exportProgress);
     $('importProgress').addEventListener('click', function () {
@@ -1364,6 +1474,12 @@
       resolveConfirm(false);
     });
 
+    $('navGuide').addEventListener('click', openGuide);
+    $('guideClose').addEventListener('click', closeGuide);
+    $('guideDialog').addEventListener('click', function (event) {
+      if (event.target === this) closeGuide();
+    });
+
     document.addEventListener('keydown', onKeyDown);
   }
 
@@ -1382,6 +1498,7 @@
     renderHome();
     showView('home');
     refreshSharedBanks().catch(function () {});
+    maybeShowGuide();
   }
 
   if (document.readyState === 'loading') {

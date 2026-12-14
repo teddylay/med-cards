@@ -42,6 +42,7 @@
 
     <nav class="bottom-nav" aria-label="首页操作">
       <button type="button" id="navImport" class="btn btn-primary">导入题库</button>
+      <button type="button" id="navGuide" class="btn btn-secondary">使用说明</button>
       <button type="button" id="navSettings" class="btn btn-secondary">设置</button>
     </nav>
   </section>
@@ -146,9 +147,16 @@
     </header>
     <div class="panel">
       <h2>每日学习量</h2>
-      <p class="muted">每天最多学多少张新卡、复习多少张到期的卡。填 0 表示当天不安排。</p>
-      <label class="field-label" for="dailyNewLimit">每日新卡上限</label>
-      <input type="number" id="dailyNewLimit" class="text-input" min="0" max="999" step="1" inputmode="numeric">
+      <p class="muted">每个科目每天最多学多少张新卡、复习多少张到期的卡。填 0 表示当天不安排。</p>
+      <label class="check-row" for="newLimitAuto">
+        <input type="checkbox" id="newLimitAuto" checked>
+        <span>每日新卡上限：自动计算</span>
+      </label>
+      <p id="newLimitAutoHint" class="muted auto-limit-hint"></p>
+      <div id="manualLimitWrap" class="hidden">
+        <label class="field-label" for="dailyNewLimit">每日新卡上限（手动）</label>
+        <input type="number" id="dailyNewLimit" class="text-input" min="0" max="999" step="1" inputmode="numeric">
+      </div>
       <label class="field-label" for="dailyReviewLimit">每日复习上限</label>
       <input type="number" id="dailyReviewLimit" class="text-input" min="0" max="999" step="1" inputmode="numeric">
       <button type="button" id="saveLimits" class="btn btn-primary btn-block settings-btn">保存每日上限</button>
@@ -196,6 +204,21 @@
   <div class="dialog-actions">
     <button type="button" id="confirmOk" class="btn btn-primary btn-block">确定</button>
     <button type="button" id="confirmCancel" class="btn btn-secondary btn-block">取消</button>
+  </div>
+</dialog>
+
+<dialog id="guideDialog" class="exam-dialog guide-dialog" aria-labelledby="guideTitle">
+  <h2 id="guideTitle">先看这几条，马上会用</h2>
+  <ol class="guide-list">
+    <li><strong>看题 → 翻面 → 打分</strong><br>点卡片或按空格翻面看答案，再点「忘记 / 模糊 / 记住 / 简单」。</li>
+    <li><strong>忘记的卡，本场最后会再出现</strong><br>「忘记」会回到今天这一场的队尾再考你一遍；「模糊」不会在本场出现，是 <strong>1 天后</strong> 再复习。</li>
+    <li><strong>四档怎么选</strong><br>忘记 → 10 分钟后再来；模糊 → 1 天后；记住 → 升一档（1→2→4→7→12→20 天）；简单 → 升两档。</li>
+    <li><strong>手机、鼠标、键盘都能用</strong><br>翻面后左滑 = 忘记、右滑 = 记住；键盘 ← = 忘记、→ = 记住、空格 = 翻面。</li>
+    <li><strong>每天学多少可以自己定</strong><br>「每日新卡上限」默认自动：没看过的卡 ÷ 离考试天数。也可以到设置里改成手动。</li>
+  </ol>
+  <p class="guide-tip">以后想再看：首页底部点「使用说明」。</p>
+  <div class="dialog-actions">
+    <button type="button" id="guideClose" class="btn btn-primary btn-block">知道了，开始学习</button>
   </div>
 </dialog>
 

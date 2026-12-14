@@ -867,6 +867,67 @@ button, .btn, input, textarea {
   line-height: 1.6;
 }
 
+/* ---------- 自动新卡上限 / 基础引导 ---------- */
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  margin-top: 8px;
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.check-row input {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.panel .auto-limit-hint {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  white-space: pre-line;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.auto-limit-hint:empty {
+  display: none;
+}
+
+.guide-dialog {
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.guide-list {
+  margin: 12px 0 0;
+  padding-left: 20px;
+  font-size: 14px;
+  line-height: 1.68;
+}
+
+.guide-list li {
+  margin-bottom: 10px;
+}
+
+.guide-list strong {
+  color: var(--text);
+}
+
+.guide-tip {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition: none !important;
