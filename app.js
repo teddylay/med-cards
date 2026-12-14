@@ -20,6 +20,7 @@
   let toastTimer = null;
   let study = null;
   let resultState = null;
+  let examDateBankId = null;
   let suppressStudyClick = 0;
   let dragStart = null;
 
@@ -124,7 +125,10 @@
         '<div class="progress-fill" style="width:' + stats.percent + '%"></div>' +
       '</div>' +
       '<div class="subject-foot"><span>进度 ' + stats.percent + '%</span><span>' + stats.reviewed + ' / ' + stats.total + ' 已学</span></div>' +
-      '<div class="subject-actions"><button type="button" class="btn btn-primary subject-start" data-bank-id="' + escapeHtml(bank.id) + '">开始复习</button></div>' +
+      '<div class="subject-actions">' +
+        '<button type="button" class="btn btn-primary subject-start" data-bank-id="' + escapeHtml(bank.id) + '">开始复习</button>' +
+        '<button type="button" class="btn btn-secondary exam-date-btn" data-bank-id="' + escapeHtml(bank.id) + '">' + (bank.examDate ? '改考试日期' : '设置考试日期') + '</button>' +
+      '</div>' +
     '</article>';
   }
 
@@ -743,6 +747,78 @@
     startSession(resultState.bank, resultState.wrongIds.slice());
   }
 
+  // ---------- 考试日期倒计时 ----------
+
+  // 打开“设置考试日期”的对话框
+  function openExamDateDialog(bankId) {
+    let bank = null;
+    for (let i = 0; i < banks.length; i += 1) {
+      if (banks[i].id === bankId) {
+        bank = banks[i];
+        break;
+      }
+    }
+    if (!bank) return;
+    examDateBankId = bankId;
+    $('examDateSubject').textContent = '科目：' + bank.title;
+    $('examDateInput').value = bank.examDate || '';
+    updateExamDatePreview();
+    const dialog = $('examDateDialog');
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+  }
+
+  // 关闭“设置考试日期”的对话框
+  function closeExamDateDialog() {
+    const dialog = $('examDateDialog');
+    if (dialog.open) dialog.close();
+    examDateBankId = null;
+  }
+
+  // 选日期的时候实时显示“还有多少天”
+  function updateExamDatePreview() {
+    const value = $('examDateInput').value;
+    const preview = $('examDatePreview');
+    if (!value) {
+      preview.textContent = '不设置日期，就不显示倒计时。';
+      return;
+    }
+    const days = getDaysUntil(value);
+    if (days === null) {
+      preview.textContent = '这个日期格式不对。';
+    } else if (days < 0) {
+      preview.textContent = '这个日期已经过去了（已过 ' + (-days) + ' 天）。';
+    } else if (days === 0) {
+      preview.textContent = '考试就是今天，加油！';
+    } else {
+      preview.textContent = '距离考试还有 ' + days + ' 天。';
+    }
+  }
+
+  // 把选好的考试日期存进本机的题库记录
+  async function saveExamDate() {
+    if (!examDateBankId) return;
+    let index = -1;
+    for (let i = 0; i < banks.length; i += 1) {
+      if (banks[i].id === examDateBankId) {
+        index = i;
+        break;
+      }
+    }
+    if (index === -1) return;
+    const value = $('examDateInput').value;
+    const updated = Object.assign({}, banks[index], { examDate: value });
+    try {
+      await putBank(updated);
+    } catch (error) {
+      showToast('保存考试日期失败：' + error.message);
+      return;
+    }
+    banks[index] = updated;
+    closeExamDateDialog();
+    renderHome();
+    showToast(value ? '已设置考试日期：' + value : '已清除考试日期');
+  }
+
   // 手指或鼠标按下卡片，记住起点
   function onStudyPointerDown(event) {
     if (!study) return;
@@ -857,6 +933,30 @@
         }
       }
       if (bank) startReview(bank);
+    });
+
+    $('subjectList').addEventListener('click', function (event) {
+      let node = event.target;
+      while (node && node !== $('subjectList')) {
+        if (node.classList && node.classList.contains('exam-date-btn')) break;
+        node = node.parentNode;
+      }
+      if (!node || node === $('subjectList')) return;
+      openExamDateDialog(node.getAttribute('data-bank-id'));
+    });
+
+    $('examDateInput').addEventListener('input', updateExamDatePreview);
+    $('examDateSave').addEventListener('click', saveExamDate);
+    $('examDateClear').addEventListener('click', function () {
+      $('examDateInput').value = '';
+      saveExamDate();
+    });
+    $('examDateCancel').addEventListener('click', closeExamDateDialog);
+    $('examDateDialog').addEventListener('click', function (event) {
+      if (event.target === this) closeExamDateDialog();
+    });
+    $('examDateDialog').addEventListener('close', function () {
+      examDateBankId = null;
     });
 
     $('studyBack').addEventListener('click', function () {

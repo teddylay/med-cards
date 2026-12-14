@@ -151,6 +151,19 @@
 
 </div>
 
+<dialog id="examDateDialog" class="exam-dialog" aria-labelledby="examDateTitle">
+  <h2 id="examDateTitle">设置考试日期</h2>
+  <p id="examDateSubject" class="muted"></p>
+  <label class="field-label" for="examDateInput">考试日期</label>
+  <input type="date" id="examDateInput" class="text-input">
+  <p id="examDatePreview" class="muted exam-date-preview"></p>
+  <div class="dialog-actions">
+    <button type="button" id="examDateSave" class="btn btn-primary btn-block">保存</button>
+    <button type="button" id="examDateClear" class="btn btn-secondary btn-block">清除日期</button>
+    <button type="button" id="examDateCancel" class="btn btn-secondary btn-block">取消</button>
+  </div>
+</dialog>
+
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script src="app.js"></script>
