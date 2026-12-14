@@ -1,0 +1,10 @@
+{
+  "updatedAt": "2026-12-14",
+  "banks": [
+    {
+      "id": "wenbingxue",
+      "title": "温病学",
+      "file": "wenbingxue.json"
+    }
+  ]
+}

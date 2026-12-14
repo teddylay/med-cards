@@ -246,6 +246,18 @@ button, .btn, input, textarea {
   line-height: 1.35;
 }
 
+.shared-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
 .subject-total {
   color: var(--muted);
   font-size: 14px;

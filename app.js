@@ -12,6 +12,7 @@
   const PROGRESS_KEY = 'medcards_progress_v1';
   const SETTINGS_KEY = 'medcards_settings_v1';
   const DAILY_KEY = 'medcards_daily_v1';
+  const SHARED_MANIFEST_FILE = 'shared/manifest.json';
   const DEFAULT_NEW_LIMIT = 20;
   const DEFAULT_REVIEW_LIMIT = 100;
   const INTERVALS = [1, 2, 4, 7, 12, 20];
@@ -191,7 +192,7 @@
   function renderSubjectCard(bank, stats) {
     return '<article class="subject-card">' +
       '<div class="subject-top">' +
-        '<h3 class="subject-title">' + escapeHtml(bank.title) + '</h3>' +
+        '<h3 class="subject-title">' + escapeHtml(bank.title) + (bank.shared ? ' <span class="shared-badge">共享</span>' : '') + '</h3>' +
         '<span class="subject-total">共 ' + stats.total + ' 题</span>' +
       '</div>' +
       '<div class="subject-stats">' +
@@ -287,6 +288,112 @@
       tx.onerror = function () { reject(tx.error || new Error('保存题库失败')); };
       tx.onabort = function () { reject(tx.error || new Error('保存题库失败')); };
     });
+  }
+
+  // 从本机题库库删掉一个题库
+  function deleteBank(id) {
+    return new Promise(function (resolve, reject) {
+      const tx = db.transaction(STORE_BANKS, 'readwrite');
+      tx.objectStore(STORE_BANKS).delete(id);
+      tx.oncomplete = function () { resolve(); };
+      tx.onerror = function () { reject(tx.error || new Error('删除题库失败')); };
+      tx.onabort = function () { reject(tx.error || new Error('删除题库失败')); };
+    });
+  }
+
+  // ---------- 共享题库（从网站的 shared/ 文件夹自动加载） ----------
+
+  // 判断一个本地题库是不是“以前导入的、和共享题库一模一样的旧副本”
+  function isDuplicateLocalBank(bank, sharedBank) {
+    if (!bank || bank.shared) return false;
+    if (bank.title !== sharedBank.title) return false;
+    if (!Array.isArray(bank.cards) || bank.cards.length !== sharedBank.cards.length) return false;
+    const ids = {};
+    for (let i = 0; i < sharedBank.cards.length; i += 1) ids[sharedBank.cards[i].id] = true;
+    for (let j = 0; j < bank.cards.length; j += 1) {
+      if (!ids[bank.cards[j].id]) return false;
+    }
+    return true;
+  }
+
+  // 从网站上的 shared/manifest.json 读取共享题库，自动更新到本机
+  async function refreshSharedBanks() {
+    if (!db) return;
+    let manifest = null;
+    try {
+      const manifestUrl = new URL(SHARED_MANIFEST_FILE, document.baseURI).href + '?t=' + Date.now();
+      const resp = await fetch(manifestUrl, { cache: 'no-store' });
+      if (!resp.ok) return;
+      manifest = await resp.json();
+    } catch (error) {
+      return; // 没有共享名单或离线：继续用本机已经有的题库
+    }
+    if (!manifest || !Array.isArray(manifest.banks)) return;
+    let changed = false;
+
+    for (let i = 0; i < manifest.banks.length; i += 1) {
+      const entry = manifest.banks[i];
+      const file = typeof entry === 'string' ? entry : (entry && entry.file);
+      if (typeof file !== 'string' || !file) continue;
+      const rawId = (entry && typeof entry === 'object' && entry.id) ? String(entry.id) : file.replace(/\.json$/i, '');
+      const sharedId = 'shared:' + rawId;
+
+      try {
+        const fileUrl = new URL('shared/' + file, document.baseURI).href + '?t=' + Date.now();
+        const resp = await fetch(fileUrl, { cache: 'no-store' });
+        if (!resp.ok) continue;
+        const data = await resp.json();
+        const fallbackTitle = (entry && typeof entry === 'object' && entry.title) ? entry.title : file.replace(/\.json$/i, '');
+        const parsed = normalizeBank(data, fallbackTitle);
+        const newBank = parsed.bank;
+        newBank.id = sharedId;
+        newBank.shared = true;
+        newBank.sharedFile = file;
+        newBank.sourceName = '共享题库';
+        newBank.importedAt = -1;
+
+        const oldIndex = banks.findIndex(function (item) { return item.id === sharedId; });
+        const oldShared = oldIndex === -1 ? null : banks[oldIndex];
+        // 已经在本机设置过的考试日期，不要被共享题库更新冲掉
+        let savedExamDate = oldShared && oldShared.examDate ? oldShared.examDate : '';
+        if (!savedExamDate) {
+          for (let j = 0; j < banks.length; j += 1) {
+            if (isDuplicateLocalBank(banks[j], newBank) && banks[j].examDate) {
+              savedExamDate = banks[j].examDate;
+              break;
+            }
+          }
+        }
+        if (savedExamDate) newBank.examDate = savedExamDate;
+
+        const same = oldShared && JSON.stringify(oldShared.cards) === JSON.stringify(newBank.cards);
+        if (!same) {
+          await putBank(newBank);
+          if (oldIndex === -1) banks.push(newBank); else banks[oldIndex] = newBank;
+          // 以前本地导入过的同名同题旧副本，改成共享题库后就不留两份了（进度还在，因为进度是按卡片 id 存的）
+          for (let j = banks.length - 1; j >= 0; j -= 1) {
+            if (isDuplicateLocalBank(banks[j], newBank)) {
+              const dupId = banks[j].id;
+              try {
+                await deleteBank(dupId);
+                banks.splice(j, 1);
+              } catch (error) {
+                // 删不动就先留着
+              }
+            }
+          }
+          changed = true;
+          if (oldShared) showToast('共享题库已更新：' + newBank.title);
+        }
+      } catch (error) {
+        // 某个共享题库坏了，不影响其它题库
+      }
+    }
+
+    if (changed) {
+      banks.sort(function (a, b) { return (a.importedAt || 0) - (b.importedAt || 0); });
+      renderHome();
+    }
   }
 
   // ---------- 导入错误提示 ----------
@@ -1274,6 +1381,7 @@
     }
     renderHome();
     showView('home');
+    refreshSharedBanks().catch(function () {});
   }
 
   if (document.readyState === 'loading') {
