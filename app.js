@@ -10,7 +10,10 @@
   const DB_VERSION = 1;
   const STORE_BANKS = 'banks';
   const PROGRESS_KEY = 'medcards_progress_v1';
+  const SETTINGS_KEY = 'medcards_settings_v1';
+  const DAILY_KEY = 'medcards_daily_v1';
   const DEFAULT_NEW_LIMIT = 20;
+  const DEFAULT_REVIEW_LIMIT = 100;
   const INTERVALS = [1, 2, 4, 7, 12, 20];
   const MINUTE_MS = 60 * 1000;
   const DAY_MS = 24 * 60 * 60 * 1000;
@@ -21,6 +24,7 @@
   let study = null;
   let resultState = null;
   let examDateBankId = null;
+  let confirmResolve = null;
   let suppressStudyClick = 0;
   let dragStart = null;
 
@@ -64,6 +68,75 @@
     return {};
   }
 
+  // 读取设置（没设置过就用默认值：每日新卡 20、每日复习 100、跟随系统）
+  function readSettings() {
+    const settings = { dailyNewLimit: DEFAULT_NEW_LIMIT, dailyReviewLimit: DEFAULT_REVIEW_LIMIT, theme: 'system' };
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      if (!raw) return settings;
+      const saved = JSON.parse(raw);
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+        if (typeof saved.dailyNewLimit === 'number' && isFinite(saved.dailyNewLimit) && saved.dailyNewLimit >= 0) {
+          settings.dailyNewLimit = Math.min(999, Math.floor(saved.dailyNewLimit));
+        }
+        if (typeof saved.dailyReviewLimit === 'number' && isFinite(saved.dailyReviewLimit) && saved.dailyReviewLimit >= 0) {
+          settings.dailyReviewLimit = Math.min(999, Math.floor(saved.dailyReviewLimit));
+        }
+        if (saved.theme === 'light' || saved.theme === 'dark' || saved.theme === 'system') settings.theme = saved.theme;
+      }
+    } catch (error) {
+      // 设置读不出来就用默认值
+    }
+    return settings;
+  }
+
+  // 保存设置到 localStorage（key = medcards_settings_v1）
+  function saveSettings(settings) {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch (error) {
+      showToast('设置保存失败：浏览器本地存储可能已满');
+    }
+  }
+
+  // 今天的日期字符串 YYYY-MM-DD（按本机日期）
+  function getTodayKey() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  // 读取“今天已经学了多少新卡、复习了多少张”（换一天自动清零）
+  function readDaily() {
+    const today = getTodayKey();
+    try {
+      const raw = localStorage.getItem(DAILY_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved && saved.date === today && Array.isArray(saved.newIds) && Array.isArray(saved.reviewIds)) {
+          return { date: today, newIds: saved.newIds, reviewIds: saved.reviewIds };
+        }
+      }
+    } catch (error) {
+      // 今天的记录坏了，就当作今天还没开始
+    }
+    return { date: today, newIds: [], reviewIds: [] };
+  }
+
+  // 写回今天的学习计数
+  function saveDaily(daily) {
+    try {
+      localStorage.setItem(DAILY_KEY, JSON.stringify(daily));
+    } catch (error) {
+      // 记不下也不挡着复习
+    }
+  }
+
+  // 主题：给 html 加 data-theme；system 就去掉属性跟随系统
+  function applyTheme(theme) {
+    if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+    else document.documentElement.removeAttribute('data-theme');
+  }
+
   // ---------- 首页数据 ----------
 
   // 算出一个题库的已学张数、今日待复习张数
@@ -82,7 +155,11 @@
       if (typeof item.due === 'number' && item.due <= now) due += 1;
     }
     const total = bank.cards.length;
-    const todayCount = due + Math.min(fresh, DEFAULT_NEW_LIMIT);
+    const settings = readSettings();
+    const daily = readDaily();
+    const newRemaining = Math.max(0, settings.dailyNewLimit - daily.newIds.length);
+    const reviewRemaining = Math.max(0, settings.dailyReviewLimit - daily.reviewIds.length);
+    const todayCount = Math.min(due, reviewRemaining) + Math.min(fresh, newRemaining);
     const percent = total ? Math.round((reviewed / total) * 100) : 0;
     return { total: total, reviewed: reviewed, todayCount: todayCount, percent: percent };
   }
@@ -160,6 +237,7 @@
     });
     if (name === 'import') clearImportError();
     if (name === 'home') renderHome();
+    if (name === 'settings') fillSettingsForm();
     window.scrollTo(0, 0);
   }
 
@@ -503,8 +581,12 @@
     return INTERVALS[normalized - 1];
   }
 
-  // 从题库里挑出这次要复习的卡：到期的 + 最多 20 张新卡；先到期、step 小的在前
+  // 从题库里挑出这次要复习的卡：到期卡按“每日复习上限”、新卡按“每日新卡上限”；先到期、step 小的在前
   function buildReviewQueue(bank, progress, now) {
+    const settings = readSettings();
+    const daily = readDaily();
+    const newRemaining = Math.max(0, settings.dailyNewLimit - daily.newIds.length);
+    const reviewRemaining = Math.max(0, settings.dailyReviewLimit - daily.reviewIds.length);
     const dueItems = [];
     const newItems = [];
     for (let i = 0; i < bank.cards.length; i += 1) {
@@ -524,10 +606,11 @@
     dueItems.sort(function (a, b) {
       return a.due - b.due || a.step - b.step || a.order - b.order;
     });
-    const newSelected = newItems.slice(0, DEFAULT_NEW_LIMIT).sort(function (a, b) {
+    const dueSelected = dueItems.slice(0, reviewRemaining);
+    const newSelected = newItems.slice(0, newRemaining).sort(function (a, b) {
       return a.step - b.step || a.order - b.order;
     });
-    return dueItems.concat(newSelected).sort(function (a, b) {
+    return dueSelected.concat(newSelected).sort(function (a, b) {
       return a.due - b.due || a.step - b.step || a.order - b.order;
     }).map(function (item) { return item.card.id; });
   }
@@ -673,6 +756,7 @@
     if (!card) return;
     const now = Date.now();
     const progress = readProgress();
+    const hadProgress = Object.prototype.hasOwnProperty.call(progress, cardId);
     const old = progress[cardId] || {};
     let step = typeof old.step === 'number' ? old.step : 0;
     let lapses = typeof old.lapses === 'number' ? old.lapses : 0;
@@ -692,6 +776,12 @@
     }
     progress[cardId] = { step: step, due: due, lapses: lapses, last: now };
     saveProgress(progress);
+    const daily = readDaily();
+    if (daily.newIds.indexOf(cardId) === -1 && daily.reviewIds.indexOf(cardId) === -1) {
+      if (hadProgress) daily.reviewIds.push(cardId);
+      else daily.newIds.push(cardId);
+      saveDaily(daily);
+    }
     study.done += 1;
     study.stats[grade] += 1;
     if (grade === 'forgot' && study.wrongIds.indexOf(cardId) === -1) study.wrongIds.push(cardId);
@@ -891,6 +981,167 @@
     }
   }
 
+  // ---------- 设置 ----------
+
+  // 把设置填进设置页的表单
+  function fillSettingsForm() {
+    const settings = readSettings();
+    $('dailyNewLimit').value = String(settings.dailyNewLimit);
+    $('dailyReviewLimit').value = String(settings.dailyReviewLimit);
+    $('themeSelect').value = settings.theme;
+    const daily = readDaily();
+    $('limitsHint').textContent = '今天已学新卡 ' + daily.newIds.length + ' 张，已复习 ' + daily.reviewIds.length + ' 张。';
+  }
+
+  // 保存每日新卡上限 / 每日复习上限
+  function saveLimits() {
+    const newText = $('dailyNewLimit').value.trim();
+    const reviewText = $('dailyReviewLimit').value.trim();
+    if (!/^\d+$/.test(newText) || !/^\d+$/.test(reviewText)) {
+      showToast('每日上限要填 0 到 999 之间的整数');
+      return;
+    }
+    const newLimit = Number(newText);
+    const reviewLimit = Number(reviewText);
+    if (newLimit > 999 || reviewLimit > 999) {
+      showToast('每日上限不能超过 999');
+      return;
+    }
+    const settings = readSettings();
+    settings.dailyNewLimit = newLimit;
+    settings.dailyReviewLimit = reviewLimit;
+    saveSettings(settings);
+    fillSettingsForm();
+    renderHome();
+    showToast('已保存每日上限');
+  }
+
+  // 切换深色模式：存进设置并立刻应用
+  function onThemeChange() {
+    const settings = readSettings();
+    settings.theme = $('themeSelect').value;
+    saveSettings(settings);
+    applyTheme(settings.theme);
+    showToast('外观已切换');
+  }
+
+  // 导出进度：下载一份只含进度对象的 JSON
+  function exportProgress() {
+    const progress = readProgress();
+    const blob = new Blob([JSON.stringify(progress, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'medcards-progress-' + getTodayKey() + '.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    showToast('已导出进度文件');
+  }
+
+  // 检查导入的进度 JSON 是不是我们认识的格式
+  function parseProgressText(text) {
+    let raw;
+    try {
+      raw = JSON.parse(text);
+    } catch (error) {
+      throw new Error('这个文件不是 JSON 进度文件。');
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('进度文件应该是一个对象。');
+    const cleaned = {};
+    const ids = Object.keys(raw);
+    for (let i = 0; i < ids.length; i += 1) {
+      const item = raw[ids[i]];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('进度格式不对：' + ids[i]);
+      const step = Number(item.step);
+      const due = Number(item.due);
+      const lapses = Number(item.lapses);
+      const last = Number(item.last);
+      if (!isFinite(step) || !isFinite(due) || !isFinite(lapses) || !isFinite(last)) {
+        throw new Error('进度格式不对：' + ids[i]);
+      }
+      cleaned[ids[i]] = { step: step, due: due, lapses: lapses, last: last };
+    }
+    return cleaned;
+  }
+
+  // 处理用户选中的“导入进度”文件
+  function handleProgressFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function () {
+      let imported;
+      try {
+        imported = parseProgressText(String(reader.result || ''));
+      } catch (error) {
+        showToast('导入失败：' + error.message);
+        return;
+      }
+      showConfirm('导入进度', '导入会覆盖当前所有学习进度（题库不受影响）。确定要导入吗？', '导入').then(function (ok) {
+        if (!ok) return;
+        try {
+          localStorage.setItem(PROGRESS_KEY, JSON.stringify(imported));
+          localStorage.removeItem(DAILY_KEY);
+        } catch (error) {
+          showToast('导入失败：浏览器存储写不进去');
+          return;
+        }
+        fillSettingsForm();
+        renderHome();
+        showToast('进度已导入');
+      });
+    };
+    reader.onerror = function () {
+      showToast('进度文件读不出来');
+    };
+    reader.readAsText(file, 'utf-8');
+  }
+
+  // 显示一个页面内确认框；返回 Promise（点确定 = true，取消 / 关闭 = false）
+  function showConfirm(title, message, okText) {
+    $('confirmTitle').textContent = title;
+    $('confirmMessage').textContent = message;
+    $('confirmOk').textContent = okText || '确定';
+    if (confirmResolve) {
+      const oldResolver = confirmResolve;
+      confirmResolve = null;
+      oldResolver(false);
+    }
+    return new Promise(function (resolve) {
+      confirmResolve = resolve;
+      const dialog = $('confirmDialog');
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+    });
+  }
+
+  // 关闭确认框，把结果交给 Promise
+  function resolveConfirm(result) {
+    const dialog = $('confirmDialog');
+    const resolver = confirmResolve;
+    confirmResolve = null;
+    if (dialog.open) dialog.close();
+    if (resolver) resolver(result);
+  }
+
+  // 清空学习进度：要点两次确认
+  async function handleClearProgress() {
+    const first = await showConfirm('清空学习进度', '确定要清空所有学习进度吗？\n只会清掉已学记录，题库还在。', '继续');
+    if (!first) return;
+    const second = await showConfirm('再次确认', '清空后所有卡片的复习记录都会消失，而且不能恢复。\n真的要清空吗？', '确认清空');
+    if (!second) return;
+    try {
+      localStorage.removeItem(PROGRESS_KEY);
+      localStorage.removeItem(DAILY_KEY);
+    } catch (error) {
+      // ignore
+    }
+    resultState = null;
+    fillSettingsForm();
+    renderHome();
+    showToast('学习进度已清空');
+  }
+
   // ---------- 事件绑定与启动 ----------
 
   // 绑定页面上的按钮和输入框
@@ -982,11 +1233,36 @@
       resultState = null;
       showView('home');
     });
+
+    $('saveLimits').addEventListener('click', saveLimits);
+    $('themeSelect').addEventListener('change', onThemeChange);
+    $('exportProgress').addEventListener('click', exportProgress);
+    $('importProgress').addEventListener('click', function () {
+      $('progressFileInput').click();
+    });
+    $('progressFileInput').addEventListener('change', function () {
+      const file = this.files && this.files[0];
+      if (!file) return;
+      handleProgressFile(file);
+      this.value = '';
+    });
+    $('clearProgress').addEventListener('click', handleClearProgress);
+    $('confirmOk').addEventListener('click', function () { resolveConfirm(true); });
+    $('confirmCancel').addEventListener('click', function () { resolveConfirm(false); });
+    $('confirmDialog').addEventListener('click', function (event) {
+      if (event.target === this) resolveConfirm(false);
+    });
+    $('confirmDialog').addEventListener('cancel', function (event) {
+      event.preventDefault();
+      resolveConfirm(false);
+    });
+
     document.addEventListener('keydown', onKeyDown);
   }
 
   // 启动应用：打开本地库，拿出题库，画首页
   async function init() {
+    applyTheme(readSettings().theme);
     bindEvents();
     try {
       db = await openDatabase();

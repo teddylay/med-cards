@@ -34,7 +34,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0b0f16;
     --surface: #141b26;
     --surface-2: #1c2737;
@@ -64,6 +64,42 @@
     --grade-easy-bg: #14233b;
     --grade-easy-border: #294469;
   }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b0f16;
+  --surface: #141b26;
+  --surface-2: #1c2737;
+  --text: #e6edf7;
+  --muted: #95a3b8;
+  --border: #273449;
+  --primary: #6aa3ff;
+  --on-primary: #071021;
+  --primary-soft: #1a2d4a;
+  --danger: #ff8a80;
+  --danger-bg: #3a1512;
+  --shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+  --hero-from: #2b5fb8;
+  --hero-to: #1b3f86;
+  --toast-bg: #e6edf7;
+  --toast-text: #0b0f16;
+  --grade-forgot: #ff8a80;
+  --grade-forgot-bg: #3a1512;
+  --grade-forgot-border: #6b2a24;
+  --grade-fuzzy: #fbbf24;
+  --grade-fuzzy-bg: #33260c;
+  --grade-fuzzy-border: #5a4314;
+  --grade-good: #6cdda1;
+  --grade-good-bg: #0f2a1d;
+  --grade-good-border: #1f5138;
+  --grade-easy: #8bb8ff;
+  --grade-easy-bg: #14233b;
+  --grade-easy-border: #294469;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 * {
@@ -795,6 +831,28 @@ button, .btn, input, textarea {
   flex-direction: column;
   gap: 8px;
   margin-top: 12px;
+}
+
+/* ---------- 设置页 ---------- */
+
+.settings-btn {
+  margin-top: 10px;
+}
+
+.limits-hint {
+  margin: 10px 0 0;
+}
+
+.btn-danger {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.confirm-message {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  line-height: 1.6;
 }
 
 @media (prefers-reduced-motion: reduce) {

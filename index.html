@@ -138,14 +138,40 @@
     </details>
   </section>
 
-  <!-- 设置（占位，后续阶段实现） -->
+  <!-- 设置 -->
   <section id="view-settings" class="view hidden" aria-labelledby="settingsTitle">
     <header class="page-header">
       <button type="button" id="settingsBack" class="back-btn">← 返回首页</button>
       <h1 id="settingsTitle">设置</h1>
     </header>
     <div class="panel">
-      <p class="muted">设置功能会在后续阶段加入：每日新卡上限、每日复习上限、深色模式、导出 / 导入进度、清空进度。</p>
+      <h2>每日学习量</h2>
+      <p class="muted">每天最多学多少张新卡、复习多少张到期的卡。填 0 表示当天不安排。</p>
+      <label class="field-label" for="dailyNewLimit">每日新卡上限</label>
+      <input type="number" id="dailyNewLimit" class="text-input" min="0" max="999" step="1" inputmode="numeric">
+      <label class="field-label" for="dailyReviewLimit">每日复习上限</label>
+      <input type="number" id="dailyReviewLimit" class="text-input" min="0" max="999" step="1" inputmode="numeric">
+      <button type="button" id="saveLimits" class="btn btn-primary btn-block settings-btn">保存每日上限</button>
+      <p id="limitsHint" class="muted limits-hint"></p>
+    </div>
+
+    <div class="panel">
+      <h2>外观</h2>
+      <label class="field-label" for="themeSelect">深色模式</label>
+      <select id="themeSelect" class="text-input">
+        <option value="system">跟随系统</option>
+        <option value="light">浅色模式</option>
+        <option value="dark">深色模式</option>
+      </select>
+    </div>
+
+    <div class="panel">
+      <h2>学习进度</h2>
+      <p class="muted">进度只存在这台设备的浏览器里。可以导出一份 JSON 备份，换设备时再导入。</p>
+      <button type="button" id="exportProgress" class="btn btn-secondary btn-block settings-btn">导出进度</button>
+      <button type="button" id="importProgress" class="btn btn-secondary btn-block settings-btn">导入进度</button>
+      <input type="file" id="progressFileInput" class="visually-hidden" accept=".json,application/json">
+      <button type="button" id="clearProgress" class="btn btn-danger btn-block settings-btn">清空进度</button>
     </div>
   </section>
 
@@ -161,6 +187,15 @@
     <button type="button" id="examDateSave" class="btn btn-primary btn-block">保存</button>
     <button type="button" id="examDateClear" class="btn btn-secondary btn-block">清除日期</button>
     <button type="button" id="examDateCancel" class="btn btn-secondary btn-block">取消</button>
+  </div>
+</dialog>
+
+<dialog id="confirmDialog" class="exam-dialog" aria-labelledby="confirmTitle">
+  <h2 id="confirmTitle">请确认</h2>
+  <p id="confirmMessage" class="confirm-message"></p>
+  <div class="dialog-actions">
+    <button type="button" id="confirmOk" class="btn btn-primary btn-block">确定</button>
+    <button type="button" id="confirmCancel" class="btn btn-secondary btn-block">取消</button>
   </div>
 </dialog>
 
